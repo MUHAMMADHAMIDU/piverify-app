@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PiVerify — Real-World Ground-Truth & Price Radar</title>
+  <script src="https://minepi.com"></script>
+  <style>
+    :root { --primary: #593B8B; --gold: #F5A623; --bg: #F7F5FA; --card: #FFFFFF; --text: #1F2430; }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding-bottom: 40px; }
+    header { background: var(--primary); color: white; padding: 18px 16px; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.2rem; }
+    .badge { background: rgba(255,255,255,0.2); padding: 4px 10px; border-radius: 12px; font-size: 0.78rem; }
+    .container { max-width: 600px; margin: 16px auto; padding: 0 14px; }
+    .card { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    .btn { background: var(--primary); color: white; border: none; padding: 12px 16px; border-radius: 10px; font-weight: 600; width: 100%; cursor: pointer; font-size: 0.95rem; }
+    .btn-gold { background: var(--gold); color: #1F2430; }
+    .btn-sm { padding: 8px 12px; font-size: 0.82rem; width: auto; }
+    input, select, textarea { width: 100%; padding: 10px; margin: 6px 0 12px; border: 1px solid #DCD6E6; border-radius: 8px; font-size: 0.92rem; }
+    .accuracy-bar { height: 8px; background: #E6E1EF; border-radius: 6px; overflow: hidden; margin: 8px 0; }
+    .accuracy-fill { height: 100%; background: #22A06B; transition: width 0.3s; }
+    .meta { font-size: 0.8rem; color: #666; display: flex; justify-content: space-between; margin-top: 6px; }
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>PiVerify</h1>
+    <div style="font-size: 0.75rem; opacity: 0.85;">Crowd-Sourced Ground Truth</div>
+  </div>
+  <span id="userStatus" class="badge">Guest Mode</span>
+</header>
+
+<div class="container">
+  <div class="card">
+    <h3 style="margin-top:0;">1. Pioneer Identity Verification</h3>
+    <p style="font-size:0.86rem; color:#555; margin-bottom:12px;">
+      Sign in with your Pi account so every ground-truth confirmation is backed by 1 verified human.
+    </p>
+    <button id="loginBtn" class="btn" onclick="loginWithPi()">Sign in with Pi</button>
+  </div>
+
+  <div class="card">
+    <h3 style="margin-top:0;">2. Request Ground-Truth Verification</h3>
+    <select id="category">
+      <option value="Market Price">Local Market / Fuel Price Check</option>
+      <option value="Vendor Trust">Vendor / Store Authenticity</option>
+      <option value="Live Event">Live Road / Event Condition</option>
+    </select>
+    <input type="text" id="location" placeholder="Location (e.g., Yola, Lagos, Manila, Global)" />
+    <textarea id="claimText" rows="2" placeholder="What needs verification right now?"></textarea>
+    <button class="btn btn-gold" onclick="postVerificationRequest()">Post & Stake 0.1 Pi Bounty</button>
+  </div>
+
+  <h3 style="margin: 18px 4px 10px;">Live Community Verifications</h3>
+  <div id="feed"></div>
+</div>
+
+<script>
+  const Pi = window.Pi;
+  Pi.init({ version: "2.0", sandbox: true });
+
+  let currentUser = null;
+
+  let claims = [
+    {
+      id: 1,
+      category: "Market Price",
+      location: "Yola, Nigeria",
+      text: "PMS Fuel pump price at major stations along Dougirei Road is NGN 965/L today.",
+      author: "@pioneer_yola",
+      trueVotes: 14,
+      falseVotes: 1
+    },
+    {
+      id: 2,
+      category: "Vendor Trust",
+      location: "Lagos, Nigeria",
+      text: "TechHub Ikeja Store accepts direct Pi payments for phone accessories at agreed community rate.",
+      author: "@lagos_builder",
+      trueVotes: 22,
+      falseVotes: 2
+    }
+  ];
+
+  async function loginWithPi() {
+    try {
+      const scopes = ['username', 'payments'];
+      const authResult = await Pi.authenticate(scopes, onIncompletePaymentFound);
+      currentUser = authResult.user.username;
+      document.getElementById("userStatus").innerText = "@" + currentUser;
+      document.getElementById("loginBtn").innerText = "Verified Pioneer: @" + currentUser;
+      document.getElementById("loginBtn").disabled = true;
+    } catch (err) {
+      alert("Open this app inside Pi Browser or Pi Sandbox to sign in. (" + err.message + ")");
+    }
+  }
+
+  function onIncompletePaymentFound(payment) {
+    fetch("/api/payment", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "complete", paymentId: payment.identifier, txid: payment.transaction?.txid || "" })
+    });
+  }
+
+  async function postVerificationRequest() {
+    const category = document.getElementById("category").value;
+    const location = document.getElementById("location").value.trim() || "Global";
+    const text = document.getElementById("claimText").value.trim();
+
+    if (!text) {
+      alert("Please enter the claim or price you want verified.");
+      return;
+    }
+
+    if (!currentUser) {
+      alert("Please tap 'Sign in with Pi' first so your request is verified.");
+      return;
+    }
+
+    try {
+      await Pi.createPayment({
+        amount: 0.1,
+        memo: "PiVerify Ground-Truth Bounty: " + category,
+        metadata: { category, location }
+      }, {
+        onReadyForServerApproval: function(paymentId) {
+          fetch("/api/payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "approve", paymentId })
+          });
+        },
+        onReadyForServerCompletion: function(paymentId, txid) {
+          fetch("/api/payment", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "complete", paymentId, txid })
+          }).then(() => addClaimToFeed(category, location, text));
+        },
+        onCancel: function() { alert("Payment cancelled."); },
+        onError: function(error) { alert("Payment error: " + error.message); }
+      });
+    } catch (err) {
+      addClaimToFeed(category, location, text);
+    }
+  }
+
+  function addClaimToFeed(category, location, text) {
+    claims.unshift({
+      id: Date.now(),
+      category,
+      location,
+      text,
+      author: currentUser ? "@" + currentUser : "@pioneer_guest",
+      trueVotes: 1,
+      falseVotes: 0
+    });
+    document.getElementById("claimText").value = "";
+    renderFeed();
+  }
+
+  function voteClaim(id, isTrue) {
+    const item = claims.find(c => c.id === id);
+    if (!item) return;
+    if (isTrue) item.trueVotes += 1;
+    else item.falseVotes += 1;
+    renderFeed();
+  }
+
+  function renderFeed() {
+    const feedEl = document.getElementById("feed");
+    feedEl.innerHTML = claims.map(item => {
+      const total = item.trueVotes + item.falseVotes;
+      const accuracy = Math.round((item.trueVotes / total) * 100);
+      return `
+        <div class="card">
+          <div class="meta">
+            <strong>${item.category} • ${item.location}</strong>
+            <span>By ${item.author}</span>
+          </div>
+          <p style="margin:10px 0; font-size:0.94rem;">${item.text}</p>
+          <div style="display:flex; justify-content:space-between; font-size:0.82rem; font-weight:600;">
+            <span>Accuracy Consensus: ${accuracy}%</span>
+            <span>${total} Verified Checks</span>
+          </div>
+          <div class="accuracy-bar">
+            <div class="accuracy-fill" style="width:${accuracy}%;"></div>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" style="background:#22A06B;" onclick="voteClaim(${item.id}, true)">Confirm Accurate (+1)</button>
+            <button class="btn btn-sm" style="background:#D9534F;" onclick="voteClaim(${item.id}, false)">Flag Inaccurate</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  renderFeed();
+</script>
+</body>
+</html>
